@@ -1,0 +1,101 @@
+import { Router } from 'express';
+import pool from '../config/db.js';
+import bcrypt from 'bcryptjs';
+import { authenticate, authorize } from '../middleware/auth.js';
+
+const router = Router();
+
+router.use(authenticate, authorize(['ADMIN']));
+
+// Approve or reject auction
+router.post('/auctions/:id/approve', async (req, res) => {
+  try {
+    await pool.query('UPDATE auctions SET status = "APPROVED" WHERE id = ?', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to approve' });
+  }
+});
+
+router.post('/auctions/:id/reject', async (req, res) => {
+  try {
+    await pool.query('UPDATE auctions SET status = "REJECTED" WHERE id = ?', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to reject' });
+  }
+});
+
+// Users management
+router.get('/users', async (_req, res) => {
+  try {
+    const [rows] = await pool.query('SELECT id, name, email, role, is_active, fin_number, id_front_url, id_back_url FROM users');
+    res.json(rows);
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to fetch users' });
+  }
+});
+
+router.post('/users/:id/toggle', async (req, res) => {
+  try {
+    await pool.query('UPDATE users SET is_active = 1 - is_active WHERE id = ?', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to toggle user' });
+  }
+});
+
+// Admin dashboard stats
+router.get('/stats', async (_req, res) => {
+  try {
+    const [[{ count: users }]] = await pool.query('SELECT COUNT(*) as count FROM users');
+    const [[{ count: auctions }]] = await pool.query('SELECT COUNT(*) as count FROM auctions');
+    const [[{ count: bids }]] = await pool.query('SELECT COUNT(*) as count FROM bids');
+    res.json({ users, auctions, bids });
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to load stats' });
+  }
+});
+
+// Approve a pending user registration
+router.post('/users/:id/approve', async (req, res) => {
+  try {
+    await pool.query('UPDATE users SET is_active = 1 WHERE id = ?', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to approve user' });
+  }
+});
+
+// Reset a user's password
+router.post('/users/:id/reset-password', async (req, res) => {
+  try {
+    const { password } = req.body;
+    if (!password) return res.status(400).json({ message: 'Password is required' });
+    const hashed = await bcrypt.hash(password, 10);
+    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [hashed, req.params.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to reset password' });
+  }
+});
+
+// Get pending auctions for approval
+router.get('/pending-auctions', async (_req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT a.id, a.title, a.description, a.category, a.image_url, a.start_price, a.ends_at, u.name AS seller_name
+       FROM auctions a
+       JOIN users u ON u.id = a.seller_id
+       WHERE a.status = 'PENDING'
+       ORDER BY a.created_at ASC`
+    );
+    res.json(rows);
+  } catch (e) {
+    res.status(500).json({ message: 'Failed to fetch pending auctions' });
+  }
+});
+
+export default router;
+
+
